@@ -32,7 +32,7 @@ uapi = next(t for d, _, fs in os.walk(os.path.join(T, "include/uapi")) for n in 
 
 
 def func(name, required=True):
-    m = re.search(r"^(?:static )?(?:inline )?(?:int|u16|u32|bool|void|unsigned int)\s%s"
+    m = re.search(r"^(?:static )?(?:inline )?(?:int|u16|u32|bool|void|unsigned int|struct \w+)\s%s"
                   r"\([^;{}]*\)\n\{.*?^\}\n" % name, hdr + src, re.M | re.S)
     if not m and required:
         sys.exit("%s() not found" % name)
@@ -81,6 +81,10 @@ code = "".join(func(n, r) for n, r in (
     ("zx279133_pon_gem_in_flows", True),
     ("zx279133_pon_clear_gems", False),
     ("zx279133_pon_reset_activation", True),
+    ("zx279133_pon_reserve_tcont", True),
+    ("zx279133_pon_flush_flows", True),
+    ("zx279133_pon_commit_flows_locked", True),
+    ("zx279133_pon_entry_to_flow", True),
     ("zx279133_pon_apply_flows_locked", True),
 ))
 
@@ -109,6 +113,9 @@ typedef u8 __u8; typedef u16 __u16; typedef u32 __u32;
 #define get_random_u32_below(n) ((n) / 2)
 #define get_unaligned_be16(p) ((u16)((p)[0] << 8 | (p)[1]))
 #define dev_info(...) ((void)0)
+#define dev_warn(...) ((void)0)
+#define dev_warn_ratelimited(...) ((void)0)
+#define ARRAY_SIZE(a) (sizeof(a) / sizeof((a)[0]))
 #define lockdep_assert_held(l) ((void)0)
 #define jiffies 0UL
 #define msecs_to_jiffies(x) (x)
@@ -226,7 +233,8 @@ static void zx279133_pon_set_state(struct zx279133_pon *pon, u32 st, u16 id)
 static void zx279133_pon_gpon_set_sn_alloc_en(struct zx279133_pon *p, bool e) { (void)p; (void)e; }
 #define NOP(...) ((void)0)
 #define zx279133_pon_activation_allowed(p) true
-#define zx279133_flow_offload_flush NOP
+static int flushes;
+#define zx279133_flow_offload_flush(e) (flushes++)
 #define zx279133_pon_set_upstream NOP
 #define zx279133_pon_set_tx_power NOP
 #define zx279133_pon_set_sn_alloc_en NOP
@@ -244,6 +252,7 @@ static void zx279133_pon_gpon_set_sn_alloc_en(struct zx279133_pon *p, bool e) { 
 #define zx279133_pon_update_reg_mic NOP
 #define zx279133_pon_update_ack_mic NOP
 #define zx279133_pon_clear_tconts NOP
+#define zx279133_wan_port_schedule_sync NOP
 """
 POST = r"""
 static struct zx279133_eth e;
@@ -285,6 +294,7 @@ static void assign(u16 id)
 static void range(void) { pon->pon_onu_state = 5; }
 #define UC(g) { .alloc_id = (g), .gem_id = (g), .uni_vid = 0xffff, .ani_vid = 0xffff }
 #define MC(g) { .gem_id = (g), .uni_vid = 0xffff, .ani_vid = 0xffff, .multicast = 1 }
+#define BAD { .gem_id = 0x103, .vlan_act = ZTE_PON_VLAN_PUSH_ANI + 1 }
 #define APPLY(...) do { static const struct zte_pon_flow f[] = { __VA_ARGS__ }; \
 	zx279133_pon_apply_flows_locked(pon, f, sizeof(f) / sizeof(f[0])); } while (0)
 static void apply_none(void) { zx279133_pon_apply_flows_locked(pon, NULL, 0); }
@@ -351,6 +361,8 @@ static void up0(void) { light = true; assign(0); range(); APPLY(F0); }
 
 static void both_modes(u8 mode, const char *n)
 {
+	struct zte_pon_flow full[16];
+	unsigned int i, slots = mode == ZTE_PON_MODE_GPON ? 15 : 7;
 	int l;
 
 	for (l = 1; l >= 0; l--) {
@@ -387,6 +399,23 @@ static void both_modes(u8 mode, const char *n)
 		apply_none();
 		table("daemon stops: OMCC stays", "0");
 	}
+	printf("-- %s, rejected flow tables\n", n);
+	init(mode); up1();
+	flushes = 0; APPLY(UC(0x101), UC(0x102), BAD);
+	table("only the old GEM ports still asked for stay", "1 101");
+	ck("  offloaded connections are flushed", flushes, 1);
+	APPLY(UC(0x102), BAD);
+	table("  none of them", "1");
+	init(mode); up1();
+	for (i = 0; i <= slots; i++) {
+		full[i] = (struct zte_pon_flow) UC(0x200 + i);
+		if (i < slots)
+			pon->ploam_alloc_ids[i] = 0x200 + i;
+	}
+	ck("one Alloc-ID more than T-CONTs: table accepted",
+	   zx279133_pon_apply_flows_locked(pon, full, slots + 1), 0);
+	ck("  last T-CONT in use", pon->flows[slots - 1].tcont_idx, slots);
+	ck("  only the last flow has none", pon->flows[slots].tcont_idx, 0);
 	printf("-- %s, flow changes on a live link\n", n);
 	init(mode); up1(); APPLY(F1, UC(0x102), UC(0x101));
 	guard[0] = 1; guard[1] = 0x101; guard[2] = 0xffe; n_guard = 3; gaps = 0;
@@ -471,7 +500,7 @@ int main(void)
 	table("GPON 1 -> XG-PON -> GPON 0", "0 100 ffd ffe");
 
 	for (i = 0; i < ZTE_PON_MAX_FLOWS; i++)
-		many[i] = (struct zte_pon_flow)UC(0x400 + i);
+		many[i] = (struct zte_pon_flow){ .alloc_id = 0x400, .gem_id = 0x400 + i };
 	for (i = 0; i < 2; i++) {
 		unsigned long a;
 
