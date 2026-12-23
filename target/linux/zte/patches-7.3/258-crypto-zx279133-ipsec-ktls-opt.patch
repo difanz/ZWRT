@@ -56,7 +56,8 @@ Signed-off-by: Nattsu39 <nattsu39@outlook.com>
  static bool force_mux_pd0;
  
  module_param_named(spin_us, sec_spin_us, uint, 0644);
- MODULE_PARM_DESC(spin_us, "PD1 (/dev/zx279133-sec & /dev/crypto) adaptive spin-poll window in us (default: 15)");
+-MODULE_PARM_DESC(spin_us, "PD1 (/dev/zx279133-sec & /dev/crypto) adaptive spin-poll window in us (default: 15)");
++MODULE_PARM_DESC(spin_us, "PD1 (/dev/zx279133-sec & /dev/crypto) adaptive spin-poll window in us (default: 150)");
  module_param(sec_arena_kb, uint, 0644);
  MODULE_PARM_DESC(sec_arena_kb, "Default per-fd WC mmap arena size in KiB (default: 1024, range: 64..4096)");
 +module_param(bounce_slots, uint, 0444);
@@ -1476,7 +1477,13 @@ Signed-off-by: Nattsu39 <nattsu39@outlook.com>
  	smp_store_release(&ufile->arena_size, sz);
  	mutex_unlock(&ufile->arena_lock);
  	return 0;
-@@ -4345,6 +5206,34 @@
+@@ -4340,11 +5201,39 @@
+ 
+ /*
+  * Shared adaptive completion wait for PD1..PD3 dedicated or PD0 1Q-Mux:
+- *   Phase 1: Microsecond spin-poll (sec_spin_us, default 15 us -> 0 IRQs).
++ *   Phase 1: Microsecond spin-poll (sec_spin_us, default 150 us -> 0 IRQs).
+  *   Phase 2: Dedicated queue IRQ sleep (when sec_irq_ok) or gentle micro-sleep
   *            poll fallback, with signal-safe uninterruptible DMA drain and
   *            TOP_RESET_IPSEC recovery on 1.5s hardware hang.
   */
