@@ -58,6 +58,8 @@ m = re.search(r"case 0x03: /\* Assign_ONU-ID \(OEM: O3 only\) \*/", gpon)
 assign_g = gpon[m.end():gpon.index("\n\t\t\tcase 0x04:", m.end())]
 m = re.search(r"case 0x08: (?=\{ /\* Encrypted_Port-ID)", gpon)
 encrypt_g = block(gpon, m.end())
+m = re.search(r"case 0x0a: (?=\{ /\* Assign_Alloc-ID)", gpon)
+alloc_g = block(gpon, m.end())
 m = re.search(r"case 0x0e: (?=\{ /\* Configure_Port-ID)", gpon)
 omcc_g = block(gpon, m.end())
 m = re.search(r'seq_puts\(m, "gem_rx_table="\);\s*(for \([^{]*)', src)
@@ -86,6 +88,7 @@ code = "".join(func(n, r) for n, r in (
     ("zx279133_pon_commit_flows_locked", True),
     ("zx279133_pon_entry_to_flow", True),
     ("zx279133_pon_apply_flows_locked", True),
+    ("zx279133_pon_rebind_flows_locked", True),
 ))
 
 PRE = r"""
@@ -267,6 +270,7 @@ static void ploam_g(u8 msg_id, const u8 *content)
 	switch (msg_id) {
 	case 0x03: @ASSIGN_G@
 	case 0x08: @ENCRYPT_G@
+	case 0x0a: @ALLOC_G@
 	case 0x0e: @OMCC_G@
 	}
 }
@@ -291,6 +295,10 @@ static void assign(u16 id)
 	else
 		ploam_g(3, g);
 }
+static void alloc_g(u16 id, u8 type)
+{ ploam_g(0x0a, (const u8[10]){ id >> 4, (id & 0xf) << 4, type }); }
+static u32 tcont_g(unsigned int n)
+{ return regs[(0x94080 + 4 * ((n - 1) >> 1)) / 4] >> (n & 1 ? 0 : 16) & 0xffff; }
 static void range(void) { pon->pon_onu_state = 5; }
 #define UC(g) { .alloc_id = (g), .gem_id = (g), .uni_vid = 0xffff, .ani_vid = 0xffff }
 #define MC(g) { .gem_id = (g), .uni_vid = 0xffff, .ani_vid = 0xffff, .multicast = 1 }
@@ -457,6 +465,28 @@ int main(void)
 	range(); ploam_g(0x08, (const u8[10]){ 3, 0x30, 0x00 }); APPLY(F1); APPLY(F1, UC(0x300));
 	ck("  encrypted port ID before its flow: AES on", entry(0x300), 3);
 
+	init(ZTE_PON_MODE_GPON); up1();
+	ck("no T-CONT for an Alloc-ID that PLOAM did not assign", pon->flows[0].tcont_idx, 0);
+	ck("  and nothing to send on", zx279133_tx_pon_control, ZX279133_PON_TX_IDLE);
+	alloc_g(0x101, 1);
+	ck("  bound once it does", pon->flows[0].tcont_idx, 1);
+	alloc_g(0x101, 0xff);
+	ck("  and unbound when it takes the Alloc-ID back", pon->flows[0].tcont_idx, 0);
+
+	init(ZTE_PON_MODE_GPON); up1();
+	APPLY({ .alloc_id = 1, .gem_id = 0x201, .uni_vid = 0xffff, .ani_vid = 0xffff });
+	ck("default Alloc-ID (the ONU-ID) gets a T-CONT without PLOAM", pon->flows[0].tcont_idx, 1);
+	ck("  enabled in hardware", tcont_g(1), BIT(12) | 1);
+	ck("  and used to send", zx279133_tx_pon_control, 0x08000000 | 1 << 19 | 0x201);
+	alloc_g(1, 1);
+	ck("  still there if the OLT assigns it anyway", pon->flows[0].tcont_idx, 1);
+	alloc_g(0x101, 1);
+	ck("  moves when PLOAM takes its T-CONT", pon->flows[0].tcont_idx, 2);
+	ck("    first T-CONT", tcont_g(1), BIT(12) | 0x101);
+	ck("    second T-CONT", tcont_g(2), BIT(12) | 1);
+	APPLY({ .alloc_id = 2, .gem_id = 0x201, .uni_vid = 0xffff, .ani_vid = 0xffff });
+	ck("  not the default Alloc-ID of another ONU", pon->flows[0].tcont_idx, 0);
+
 	init(ZTE_PON_MODE_GPON); up1(); APPLY(MC(0xffe));
 	table("removed flows do not come back", "1 ffe");
 	APPLY(F1); reset(); up0();
@@ -518,7 +548,8 @@ int main(void)
 """
 POST = (POST.replace("@ASSIGN_G@", assign_g).replace("@ENCRYPT_G@", encrypt_g + "\n\t\tbreak;")
         .replace("@DUMP_G@", dump_g or 'strcpy(dumped, "no dump");')
-        .replace("@OMCC_G@", omcc_g + "\n\t\tbreak;").replace("@ASSIGN_X@", assign_x))
+        .replace("@OMCC_G@", omcc_g + "\n\t\tbreak;")
+        .replace("@ALLOC_G@", alloc_g + "\n\t\tbreak;").replace("@ASSIGN_X@", assign_x))
 code = code.replace("unsigned long *map", "unsigned long long *map")
 
 with tempfile.TemporaryDirectory() as tmp:

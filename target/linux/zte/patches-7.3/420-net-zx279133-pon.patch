@@ -329,7 +329,7 @@ Subject: [PATCH] net: zte: add native ZX279133 optical PON driver and /dev/zte-p
 +#endif /* _UAPI_LINUX_ZTE_PON_H */
 --- /dev/null
 +++ b/drivers/net/ethernet/zte/zx279133-pon.c
-@@ -0,0 +1,9114 @@
+@@ -0,0 +1,9142 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * ZTE ZX279133 Native Optical PON Driver (npu-pon.ko, ABI v2.0)
@@ -5608,7 +5608,8 @@ Subject: [PATCH] net: zte: add native ZX279133 optical PON driver and /dev/zte-p
 +}
 +
 +/* Returns the T-CONT of an Alloc-ID, or 0 if there is none */
-+static unsigned int zx279133_pon_reserve_tcont(u16 *allocs, unsigned int count, u16 id)
++static unsigned int zx279133_pon_reserve_tcont(u16 *allocs, unsigned int count,
++					       u16 id, bool create)
 +{
 +	unsigned int i, free_slot = count;
 +
@@ -5618,6 +5619,14 @@ Subject: [PATCH] net: zte: add native ZX279133 optical PON driver and /dev/zte-p
 +		if (!allocs[i] && free_slot == count)
 +			free_slot = i;
 +	}
++	/*
++	 * GPON binds a T-CONT only to an Alloc-ID that belongs to this ONU: one
++	 * that PLOAM assigned, or the default one, which equals the ONU-ID.
++	 * Enabling any other would let this ONU transmit in grants meant for
++	 * another ONU.
++	 */
++	if (!create)
++		return 0;
 +	if (free_slot == count)
 +		return 0;
 +	allocs[free_slot] = id;
@@ -5698,7 +5707,8 @@ Subject: [PATCH] net: zte: add native ZX279133 optical PON driver and /dev/zte-p
 +		if (zx279133_pon_mode_is_epon(pon->pon_mode))
 +			continue;
 +
-+		slot = zx279133_pon_reserve_tcont(slot_allocs, slots, entry->alloc_id);
++		slot = zx279133_pon_reserve_tcont(slot_allocs, slots, entry->alloc_id,
++						  !gpon || entry->alloc_id == pon->pon_onu_id);
 +		if (!slot) {
 +			dev_warn_ratelimited(pon->dev,
 +					     "ZTE PON: No T-CONT for Alloc-ID %u, GEM %u is not used upstream\n",
@@ -5877,6 +5887,24 @@ Subject: [PATCH] net: zte: add native ZX279133 optical PON driver and /dev/zte-p
 +		 "ZTE PON: Rejected %u flow(s) (%d), kept %u flow(s) on requested GEM ports\n",
 +		 count, ret, pon->flow_count);
 +	return ret;
++}
++
++/*
++ * GPON PLOAM can assign or remove an Alloc-ID after OMCI configured its GEM
++ * ports. Resolve the current table again so that no flow stays unbound or
++ * keeps a T-CONT that now belongs to another Alloc-ID.
++ */
++static void zx279133_pon_rebind_flows_locked(struct zx279133_pon *pon)
++{
++	struct zte_pon_flow flows[ZTE_PON_MAX_FLOWS];
++	unsigned int i, count = pon->flow_count;
++
++	if (!count)
++		return;
++	for (i = 0; i < count; i++)
++		flows[i] = zx279133_pon_entry_to_flow(&pon->flows[i]);
++	if (!zx279133_pon_commit_flows_locked(pon, flows, count))
++		zx279133_pon_flush_flows(pon);
 +}
 +
 +/*
