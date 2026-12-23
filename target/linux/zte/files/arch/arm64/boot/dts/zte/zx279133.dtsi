@@ -557,6 +557,36 @@
 			status = "disabled";
 		};
 
+		tdm0: pcm@14f07000 {
+			compatible = "zte,zx279133-tdm";
+			reg = <0x0 0x14f07000 0x0 0x1000>;
+			interrupts = <GIC_SPI 47 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&lsp1_clk ZX279133_LSP1_CLK_TDM0_PCLK>,
+				 <&lsp1_clk ZX279133_LSP1_CLK_TDM0_WCLK>;
+			clock-names = "pclk", "tdm";
+			resets = <&lsp1_clk ZX279133_LSP1_RESET_TDM0_WCLK>,
+				 <&lsp1_clk ZX279133_LSP1_RESET_TDM0_ACLK>,
+				 <&lsp1_clk ZX279133_LSP1_RESET_TDM0_APB>;
+			reset-names = "wclk", "aclk", "apb";
+			#sound-dai-cells = <0>;
+			status = "disabled";
+		};
+
+		tdm1: pcm@14f08000 {
+			compatible = "zte,zx279133-tdm";
+			reg = <0x0 0x14f08000 0x0 0x1000>;
+			interrupts = <GIC_SPI 48 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&lsp1_clk ZX279133_LSP1_CLK_TDM1_PCLK>,
+				 <&lsp1_clk ZX279133_LSP1_CLK_TDM1_WCLK>;
+			clock-names = "pclk", "tdm";
+			resets = <&lsp1_clk ZX279133_LSP1_RESET_TDM1_WCLK>,
+				 <&lsp1_clk ZX279133_LSP1_RESET_TDM1_ACLK>,
+				 <&lsp1_clk ZX279133_LSP1_RESET_TDM1_APB>;
+			reset-names = "wclk", "aclk", "apb";
+			#sound-dai-cells = <0>;
+			status = "disabled";
+		};
+
 		pwm: pwm@14f10000 {
 			compatible = "zte,zx279133-pwm";
 			reg = <0x0 0x14f10000 0x0 0x1000>;
