@@ -60,6 +60,7 @@ m = re.search(r"case 0x08: (?=\{ /\* Encrypted_Port-ID)", gpon)
 encrypt_g = block(gpon, m.end())
 m = re.search(r"case 0x0a: (?=\{ /\* Assign_Alloc-ID)", gpon)
 alloc_g = block(gpon, m.end())
+alloc_x = block(xg, xg.index("case 0x0a: /* Assign_Alloc-ID */"))
 m = re.search(r"case 0x0e: (?=\{ /\* Configure_Port-ID)", gpon)
 omcc_g = block(gpon, m.end())
 m = re.search(r'seq_puts\(m, "gem_rx_table="\);\s*(for \([^{]*)', src)
@@ -89,6 +90,8 @@ code = "".join(func(n, r) for n, r in (
     ("zx279133_pon_entry_to_flow", True),
     ("zx279133_pon_apply_flows_locked", True),
     ("zx279133_pon_rebind_flows_locked", True),
+    ("zx279133_pon_xg_find_tcont", True),
+    ("zx279133_pon_xg_bind_flows", True),
 ))
 
 PRE = r"""
@@ -116,6 +119,7 @@ typedef u8 __u8; typedef u16 __u16; typedef u32 __u32;
 #define get_random_u32_below(n) ((n) / 2)
 #define get_unaligned_be16(p) ((u16)((p)[0] << 8 | (p)[1]))
 #define dev_info(...) ((void)0)
+#define dev_info_ratelimited(...) ((void)0)
 #define dev_warn(...) ((void)0)
 #define dev_warn_ratelimited(...) ((void)0)
 #define ARRAY_SIZE(a) (sizeof(a) / sizeof((a)[0]))
@@ -254,6 +258,7 @@ static int flushes;
 #define zx279133_pon_bump_state_seq NOP
 #define zx279133_pon_update_reg_mic NOP
 #define zx279133_pon_update_ack_mic NOP
+#define zx279133_pon_send_ack NOP
 #define zx279133_pon_clear_tconts NOP
 #define zx279133_wan_port_schedule_sync NOP
 """
@@ -280,6 +285,10 @@ static void ploam_x(const u8 *msg)
 
 	switch (msg[2]) {
 	case 0x03: @ASSIGN_X@
+		break;
+	case 0x0a:
+		msg_onu_id = pon->pon_onu_id;
+		@ALLOC_X@
 	}
 }
 static void assign(u16 id)
@@ -297,6 +306,8 @@ static void assign(u16 id)
 }
 static void alloc_g(u16 id, u8 type)
 { ploam_g(0x0a, (const u8[10]){ id >> 4, (id & 0xf) << 4, type }); }
+static void alloc_x(u16 id, u8 flag)
+{ ploam_x((const u8[48]){ 0, 0, 0x0a, 0, id >> 8, id, flag }); }
 static u32 tcont_g(unsigned int n)
 { return regs[(0x94080 + 4 * ((n - 1) >> 1)) / 4] >> (n & 1 ? 0 : 16) & 0xffff; }
 static void range(void) { pon->pon_onu_state = 5; }
@@ -446,6 +457,23 @@ int main(void)
 	reset();
 	ck("  after a reset too", (xcam[0x3fe] & 1) + (xcam[0x3ff] & 1), 2);
 
+	printf("-- XGS-PON, T-CONTs of configured flows\n");
+	init(ZTE_PON_MODE_XGSPON); up1();
+	APPLY(UC(0x401), UC(0x402), UC(0x403), UC(0x404), UC(0x405), UC(0x406), UC(0x407));
+	alloc_x(0x402, 1);
+	ck("PLOAM names the Alloc-ID of a flow: same T-CONT", pon->flows[1].tcont_idx, 2);
+	alloc_x(0x410, 1);
+	ck("no free T-CONT for another Alloc-ID", pon->last_assigned_alloc_id, 0x402);
+	flushes = 0; alloc_x(0x401, 0xff);
+	ck("removed by PLOAM: its flow has no T-CONT", pon->flows[0].tcont_idx, 0);
+	ck("  the next flow becomes the default", zx279133_tx_pon_control, 0x08000000 | 2 << 19 | 0x402);
+	ck("  offloaded connections are flushed", flushes, 1);
+	alloc_x(0x410, 1);
+	ck("  a new Alloc-ID takes the T-CONT", pon->ploam_alloc_ids[0], 0x410);
+	ck("  not the old flow", pon->flows[0].tcont_idx, 0);
+	alloc_x(0x410, 0xff); alloc_x(0x401, 1);
+	ck("  assigned again: bound again", pon->flows[0].tcont_idx, 1);
+
 	printf("-- GPON only\n");
 	init(ZTE_PON_MODE_GPON); up1();
 	ploam_g(0x0e, (const u8[10]){ 1, 0x20, 0x00 });
@@ -549,7 +577,8 @@ int main(void)
 POST = (POST.replace("@ASSIGN_G@", assign_g).replace("@ENCRYPT_G@", encrypt_g + "\n\t\tbreak;")
         .replace("@DUMP_G@", dump_g or 'strcpy(dumped, "no dump");')
         .replace("@OMCC_G@", omcc_g + "\n\t\tbreak;")
-        .replace("@ALLOC_G@", alloc_g + "\n\t\tbreak;").replace("@ASSIGN_X@", assign_x))
+        .replace("@ALLOC_G@", alloc_g + "\n\t\tbreak;").replace("@ASSIGN_X@", assign_x)
+        .replace("@ALLOC_X@", alloc_x + "\n\t\tbreak;"))
 code = code.replace("unsigned long *map", "unsigned long long *map")
 
 with tempfile.TemporaryDirectory() as tmp:

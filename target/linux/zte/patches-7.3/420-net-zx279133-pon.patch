@@ -329,7 +329,7 @@ Subject: [PATCH] net: zte: add native ZX279133 optical PON driver and /dev/zte-p
 +#endif /* _UAPI_LINUX_ZTE_PON_H */
 --- /dev/null
 +++ b/drivers/net/ethernet/zte/zx279133-pon.c
-@@ -0,0 +1,9142 @@
+@@ -0,0 +1,9209 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * ZTE ZX279133 Native Optical PON Driver (npu-pon.ko, ABI v2.0)
@@ -2139,6 +2139,38 @@ Subject: [PATCH] net: zte: add native ZX279133 optical PON driver and /dev/zte-p
 +	return sf_progressed || (fifo_stat & BIT(0));
 +}
 +
++/*
++ * XG-PON and XGS-PON flows can hold a T-CONT that PLOAM did not assign. Like
++ * the stock fi_Configure_Gem_Create_Raw_Tcont, reuse that T-CONT when PLOAM
++ * names its Alloc-ID and never give it to another one. Returns the T-CONT
++ * that holds alloc_id, or 0. *free_slot is the first unused T-CONT, or 0.
++ */
++static unsigned int zx279133_pon_xg_find_tcont(const struct zx279133_pon *pon,
++					       u16 alloc_id, unsigned int *free_slot)
++{
++	unsigned int max_slots = zx279133_pon_max_data_tconts(pon->pon_mode);
++	unsigned int slot, i;
++
++	*free_slot = 0;
++	for (slot = 1; slot <= max_slots; slot++) {
++		u16 cur = pon->ploam_alloc_ids[slot - 1];
++
++		for (i = 0; !cur && i < pon->flow_count; i++) {
++			if (!pon->flows[i].multicast &&
++			    pon->flows[i].tcont_idx == slot)
++				cur = pon->flows[i].alloc_id;
++		}
++		if (cur && cur == alloc_id)
++			return slot;
++		if (!cur && !*free_slot)
++			*free_slot = slot;
++	}
++	return 0;
++}
++
++static void zx279133_pon_xg_bind_flows(struct zx279133_pon *pon, u16 alloc_id,
++				       u8 slot);
++
 +static void zx279133_pon_poll_xgmac(struct zx279133_pon *pon)
 +{
 +	u32 sync_reg = 0, fifo_stat, val, rx_stat, irq_stat;
@@ -2323,23 +2355,16 @@ Subject: [PATCH] net: zte: add native ZX279133 optical PON driver and /dev/zte-p
 +				u8 alloc_flag = msg[6];
 +				unsigned int max_slots =
 +					zx279133_pon_max_data_tconts(pon->pon_mode);
-+				unsigned int slot, free_slot = 0, match_slot = 0;
++				unsigned int slot, free_slot, match_slot;
 +
-+				for (slot = 1; slot <= max_slots; slot++) {
-+					u16 cur = pon->ploam_alloc_ids[slot - 1];
-+
-+					if (cur == alloc_id && alloc_id != 0) {
-+						match_slot = slot;
-+						break;
-+					}
-+					if (!free_slot && !cur)
-+						free_slot = slot;
-+				}
++				match_slot = zx279133_pon_xg_find_tcont(pon, alloc_id,
++									&free_slot);
 +
 +				if (alloc_flag == 1 || alloc_flag == 0) {
 +					slot = match_slot ? match_slot : free_slot;
 +					if (slot) {
 +						pon->ploam_alloc_ids[slot - 1] = alloc_id;
++						zx279133_pon_xg_bind_flows(pon, alloc_id, slot);
 +						zx279133_pon_write_tcont(pon, slot,
 +									 alloc_id, true);
 +						pon->last_assigned_alloc_id = alloc_id;
@@ -2354,6 +2379,7 @@ Subject: [PATCH] net: zte: add native ZX279133 optical PON driver and /dev/zte-p
 +				} else if (alloc_flag == 0xff) {
 +					if (match_slot) {
 +						pon->ploam_alloc_ids[match_slot - 1] = 0;
++						zx279133_pon_xg_bind_flows(pon, alloc_id, 0);
 +						zx279133_pon_write_tcont(pon, match_slot,
 +									 0, false);
 +					}
@@ -5905,6 +5931,47 @@ Subject: [PATCH] net: zte: add native ZX279133 optical PON driver and /dev/zte-p
 +		flows[i] = zx279133_pon_entry_to_flow(&pon->flows[i]);
 +	if (!zx279133_pon_commit_flows_locked(pon, flows, count))
 +		zx279133_pon_flush_flows(pon);
++}
++
++/*
++ * XG-PON and XGS-PON: PLOAM put alloc_id into T-CONT slot, or took it away
++ * (slot 0). Resolving the whole table again would give a removed Alloc-ID a
++ * free T-CONT, so change only the flows that use this one.
++ */
++static void zx279133_pon_xg_bind_flows(struct zx279133_pon *pon, u16 alloc_id,
++				       u8 slot)
++{
++	const struct zx279133_pon_flow_entry *primary = NULL;
++	bool changed = false;
++	unsigned int i;
++
++	spin_lock_bh(&pon->path_lock);
++	for (i = 0; i < pon->flow_count; i++) {
++		struct zx279133_pon_flow_entry *f = &pon->flows[i];
++
++		if (f->multicast || !f->alloc_id)
++			continue;
++		if (f->alloc_id == alloc_id && f->tcont_idx != slot) {
++			f->tcont_idx = slot;
++			changed = true;
++		}
++		if (f->tcont_idx && !primary)
++			primary = f;
++	}
++	spin_unlock_bh(&pon->path_lock);
++	if (!changed)
++		return;
++
++	if (primary) {
++		WRITE_ONCE(zx279133_tx_pon_control,
++			   0x08000000U | (((u32)primary->tcont_idx << 3) << 16) |
++			   primary->gem_id);
++		if (zx279133_pon_mmio_ready(pon))
++			writel(primary->gem_id, pon->pon_base + 0x140004);
++	} else {
++		WRITE_ONCE(zx279133_tx_pon_control, ZX279133_PON_TX_IDLE);
++	}
++	zx279133_pon_flush_flows(pon);
 +}
 +
 +/*
