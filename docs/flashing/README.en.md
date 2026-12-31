@@ -2,7 +2,7 @@
 
 [简体中文](README.md) | **English** · [Back to Project Root](../../README.en.md) · [Documentation](../README.en.md)
 
-This directory covers **UART-TTL safety precautions, the five bootloader/partition schemes, and per-board flashing guides** for supported boards (live NNP bench progress is tracked in [`README.en.md`](../../README.en.md#current-hardware-test-progress-testing)).
+This directory covers **UART-TTL safety precautions, the five bootloader/partition schemes, and per-board flashing guides** for supported boards (live NNP bench progress is tracked in [`README.en.md`](../../README.en.md#test-status)).
 
 > [!WARNING]
 > **Five Mandatory Safety Rules Before Flashing**
