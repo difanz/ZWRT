@@ -94,7 +94,7 @@ make -j$(nproc)
 
 ## 四、特殊机型构建说明
 
-1. **`ZTE ZXSLC SR1010 / SR1010 Max` 外部引导文件传入**：
+1. **`ZTE ZXSLC SR1010` 外部引导文件传入**（SR1010 Max 不需要这些文件）：
    - 仓库不随附 `sr1010-uboot.bin` 与 `sr1010-header.bin`。未传入两个环境变量时，构建会优雅降级为仅生成 `initramfs.itb`（不报错、不影响其他机型）。
    - 生成可刷写 `squashfs-sysupgrade.bin` 时，请按 [`../flashing/ttl-flash-sr1010.md`](../flashing/ttl-flash-sr1010.md) 从本机备份提取后执行：
      ```bash
@@ -119,5 +119,5 @@ make -j$(nproc)
      CONFIG_PACKAGE_zte-wlan-caldata=y
      ```
 3. **`IMAGES :=` 仅内存版机型说明**：
-   - `star_sg659hz`、`zte_g100s-17n3`、`zte_g7611v2` 及 `ruijie_t60g` 因尚待完成实机持久化升级、回退及 `zwrt-ppu-selftest` 闭环验收，`.mk` 中显式设置了 `IMAGES :=`，默认编译**仅输出 `*-initramfs.itb` 内存引导包**（不生成 `squashfs-sysupgrade.bin` 属正常设计）。
+   - `star_sg659hz`、`zte_g100s-17n3`、`zte_g100l-17n5`、`zte_g100l-cu`、`zte_g7611v2`、`zte_f4610u`、`zte_f7610u` 和 `zte_f7610m0` 因尚待完成实机持久化升级、回退及 `zwrt-ppu-selftest` 闭环验收，`.mk` 中显式设置了 `IMAGES :=`，默认编译**仅输出 `*-initramfs.itb` 内存引导包**（不生成 `squashfs-sysupgrade.bin` 属正常设计）。
    - [DCMG150](../flashing/ttl-flash-dcmg150.md) 的 185 MiB UBI 方案同时生成 `*-initramfs.itb` 和 `*-squashfs-sysupgrade.bin`。禁止从第二段起于 `0x04c00000` 的旧布局直接升级。

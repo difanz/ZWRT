@@ -94,7 +94,7 @@ make -j$(nproc)
 
 ## 4. Board-Specific Build Notes
 
-1. **`ZTE ZXSLC SR1010 / SR1010 Max` External Packaging Blobs**:
+1. **`ZTE ZXSLC SR1010` External Packaging Blobs** (not needed for the SR1010 Max):
    - The repository does not bundle `sr1010-uboot.bin` or `sr1010-header.bin`. When neither environment variable is set, the build gracefully degrades to producing `initramfs.itb` only.
    - To emit a flashable `squashfs-sysupgrade.bin`, extract both files from your own device backup per [`../flashing/ttl-flash-sr1010.md`](../flashing/ttl-flash-sr1010.md) and pass:
      ```bash
@@ -119,5 +119,5 @@ make -j$(nproc)
      CONFIG_PACKAGE_zte-wlan-caldata=y
      ```
 3. **`IMAGES :=` RAM-Boot-Only Profiles**:
-   - `star_sg659hz`, `zte_g100s-17n3`, `zte_g7611v2`, and `ruijie_t60g` intentionally set `IMAGES :=` until persistent flash/rollback and `zwrt-ppu-selftest` hardware verification are reported. Emitting **only `*-initramfs.itb`** on these profiles is expected by design.
+   - `star_sg659hz`, `zte_g100s-17n3`, `zte_g100l-17n5`, `zte_g100l-cu`, `zte_g7611v2`, `zte_f4610u`, `zte_f7610u` and `zte_f7610m0` intentionally set `IMAGES :=` until persistent flash/rollback and `zwrt-ppu-selftest` hardware verification are reported. Emitting **only `*-initramfs.itb`** on these profiles is expected by design.
    - The [DCMG150](../flashing/ttl-flash-dcmg150.md) profile builds both `*-initramfs.itb` and `*-squashfs-sysupgrade.bin` for the 185 MiB UBI layout. Do not upgrade from the old layout starting at `0x04c00000`.

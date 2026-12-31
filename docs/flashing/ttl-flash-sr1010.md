@@ -12,11 +12,12 @@
 > [!IMPORTANT]
 > **合规说明（不内置原厂引导组件）**：本仓库**不分发**中兴原厂二级 U-Boot（`sr1010-uboot.bin`）及 512 字节版本头模板（`sr1010-header.bin`）。
 > - **默认编译（未传入外部文件）**：构建系统会优雅降级，仅生成可直接通过 TTL + TFTP 内存启动的 `*-initramfs.itb`，不会导致构建失败或影响其他机型。
-> - **生成正式刷写包（`*-squashfs-sysupgrade.bin`）**：需从您自己合法持有的 SR1010 本机原厂分区备份提取上述两个文件，并在编译时通过环境变量 `SR1010_UBOOT_BIN` 与 `SR1010_HEADER_BIN` 传入（机制与 `SR7420` 保持一致）。
+> - **SR1010 Max**：不需要这两个文件，默认就会生成 `*-squashfs-sysupgrade.bin`。
+> - **生成 SR1010 双槽标准版的刷写包**：需从您自己合法持有的 SR1010 本机出厂分区备份提取上述两个文件，并在编译时通过环境变量 `SR1010_UBOOT_BIN` 与 `SR1010_HEADER_BIN` 传入（机制与 `SR7420` 保持一致）。
 
-| 机型 | 内存版（默认始终生成，救砖/调试） | 正式刷写包（需传入 `SR1010_UBOOT_BIN` + `SR1010_HEADER_BIN`） |
+| 机型 | 内存版（默认始终生成，救砖/调试） | 正式刷写包 |
 | :--- | :--- | :--- |
-| **SR1010（双槽标准版）** | `immortalwrt-zte-zx279133-zte_zxslc-sr1010-initramfs.itb` | `immortalwrt-zte-zx279133-zte_zxslc-sr1010-squashfs-sysupgrade.bin`（原厂包格式） |
+| **SR1010（双槽标准版）** | `immortalwrt-zte-zx279133-zte_zxslc-sr1010-initramfs.itb` | `immortalwrt-zte-zx279133-zte_zxslc-sr1010-squashfs-sysupgrade.bin`（出厂固件包格式，需传入 `SR1010_UBOOT_BIN` 和 `SR1010_HEADER_BIN`） |
 | **SR1010 Max（合并单槽版）** | `immortalwrt-zte-zx279133-zte_zxslc-sr1010-max-initramfs.itb` | `immortalwrt-zte-zx279133-zte_zxslc-sr1010-max-squashfs-sysupgrade.bin`（`sysupgrade-tar`） |
 
 ### 从本机备份提取 `sr1010-uboot.bin` 与 `sr1010-header.bin` 并编译
